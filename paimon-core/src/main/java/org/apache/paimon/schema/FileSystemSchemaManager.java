@@ -25,8 +25,12 @@ import org.apache.paimon.catalog.Catalog;
 import org.apache.paimon.catalog.Identifier;
 import org.apache.paimon.fs.FileIO;
 import org.apache.paimon.fs.Path;
+import org.apache.paimon.manifest.FileEntry;
 import org.apache.paimon.manifest.FileKind;
 import org.apache.paimon.manifest.ManifestEntry;
+import org.apache.paimon.manifest.ManifestFile;
+import org.apache.paimon.manifest.ManifestFileMeta;
+import org.apache.paimon.manifest.ManifestList;
 import org.apache.paimon.options.Options;
 import org.apache.paimon.table.FileStoreTable;
 import org.apache.paimon.table.FileStoreTableFactory;
@@ -44,12 +48,11 @@ import javax.annotation.concurrent.ThreadSafe;
 import java.io.FileNotFoundException;
 import java.io.IOException;
 import java.io.UncheckedIOException;
-import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
 import java.util.HashSet;
-import java.util.Iterator;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -61,6 +64,7 @@ import java.util.stream.Collectors;
 import static org.apache.paimon.catalog.Identifier.DEFAULT_MAIN_BRANCH;
 import static org.apache.paimon.schema.ColumnDirectiveUtils.applyDirectives;
 import static org.apache.paimon.schema.SchemaManagerUtils.entryMatchesProposedPartitionLayout;
+import static org.apache.paimon.schema.SchemaManagerUtils.guardPartitionLayoutWithoutCrossProcessLock;
 import static org.apache.paimon.utils.FileUtils.listVersionedFiles;
 import static org.apache.paimon.utils.Preconditions.checkArgument;
 import static org.apache.paimon.utils.Preconditions.checkState;
@@ -237,6 +241,8 @@ public class FileSystemSchemaManager implements SchemaManager {
                                             new Catalog.TableNotExistException(
                                                     SchemaManager.identifierFromPath(
                                                             tableRoot.toString(), true, branch)));
+            guardPartitionLayoutWithoutCrossProcessLock(
+                    fileIO, tableRoot, branch, oldTableSchema.options(), changes, hasSnapshots);
             LazyField<Identifier> lazyIdentifier =
                     new LazyField<>(
                             () ->
@@ -343,24 +349,16 @@ public class FileSystemSchemaManager implements SchemaManager {
         SnapshotManager snapshotManager =
                 new SnapshotManager(fileIO, tableRoot, branch, null, null);
         TagManager tagManager = new TagManager(fileIO, tableRoot, branch);
-        Map<Long, Snapshot> snapshots = new LinkedHashMap<>();
+        LinkedHashSet<Long> snapshotIds = new LinkedHashSet<>();
         try {
-            snapshotManager
-                    .snapshotIdStream()
-                    .forEach(
-                            id -> {
-                                Snapshot snapshot = snapshotManager.snapshot(id);
-                                if (snapshot != null) {
-                                    snapshots.put(id, snapshot);
-                                }
-                            });
+            snapshotManager.snapshotIdStream().forEach(snapshotIds::add);
         } catch (IOException e) {
             throw new UncheckedIOException(e);
         }
         for (Snapshot tagged : tagManager.taggedSnapshots()) {
-            snapshots.putIfAbsent(tagged.id(), tagged);
+            snapshotIds.add(tagged.id());
         }
-        if (snapshots.isEmpty()) {
+        if (snapshotIds.isEmpty()) {
             return false;
         }
         Options scanOptions = new Options();
@@ -373,15 +371,16 @@ public class FileSystemSchemaManager implements SchemaManager {
                 latest().orElseThrow(() -> new IllegalStateException("Schema is missing."));
         TableSchema proposedSchema = latest.copy(proposedOptions);
         RowType partitionType = table.schema().logicalPartitionType();
+        ManifestList manifestList = table.store().manifestListFactory().create();
+        ManifestFile manifestFile = table.store().manifestFileFactory().create();
         Map<Long, TableSchema> schemas = new HashMap<>();
         boolean sawFile = false;
-        for (Snapshot snapshot : new ArrayList<>(snapshots.values())) {
-            Options snapshotScan = new Options(scanOptions.toMap());
-            snapshotScan.set(CoreOptions.SCAN_SNAPSHOT_ID, snapshot.id());
-            FileStoreTable snapshotTable = FileStoreTableFactory.create(fileIO, snapshotScan);
-            Iterator<ManifestEntry> files = snapshotTable.newSnapshotReader().readFileIterator();
-            while (files.hasNext()) {
-                ManifestEntry entry = files.next();
+        for (long snapshotId : snapshotIds) {
+            Snapshot snapshot = snapshotManager.snapshot(snapshotId);
+            List<ManifestFileMeta> manifestFileMetas = manifestList.readDataManifests(snapshot);
+            Map<FileEntry.Identifier, ManifestEntry> liveFiles = new LinkedHashMap<>();
+            FileEntry.mergeEntries(manifestFile, manifestFileMetas, liveFiles, null);
+            for (ManifestEntry entry : liveFiles.values()) {
                 if (entry.kind() != FileKind.ADD) {
                     continue;
                 }

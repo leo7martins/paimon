@@ -168,6 +168,27 @@ class CliTableTest(unittest.TestCase):
                 f.write(JSON.to_json(schema))
         return identifier, table
 
+    def _diverge_partition_layout_schema(self, identifier, updates):
+        table = self.catalog.get_table(identifier)
+        current = table.schema_manager.latest()
+        options = dict(current.options)
+        for key, value in updates.items():
+            if value is None:
+                options.pop(key, None)
+            else:
+                options[key] = value
+        diverged = TableSchema(
+            current.version,
+            current.id + 1,
+            current.fields,
+            current.highest_field_id,
+            current.partition_keys,
+            current.primary_keys,
+            options,
+            current.comment,
+            current.time_millis)
+        self.assertTrue(table.schema_manager.commit(diverged, current.options))
+
     def _create_manifest_table(self, primary_keys=None, options=None, suffix='manifests'):
         """Write real Avro metadata without creating the referenced data files."""
         identifier, table = self._create_snapshot_table(
@@ -404,10 +425,16 @@ class CliTableTest(unittest.TestCase):
                 rows = json.loads(self._run_table_command_success(*read_args))
                 self.assertEqual([{'id': 1}], rows)
 
-                # A catalog override cannot move files already written with this layout.
-                view = table.copy_without_time_travel({option: override})
-                with patch.object(type(self.catalog), 'get_table', return_value=view):
-                    self.assertEqual(rows, json.loads(self._run_table_command_success(*read_args)))
+                # Diverged on-disk schema history must not rewrite paths for snapshot 1.
+                diverged = {}
+                if override is not None:
+                    diverged[option] = override
+                elif option in self.catalog.get_table(identifier).table_schema.options:
+                    diverged[option] = None
+                if diverged:
+                    self._diverge_partition_layout_schema(identifier, diverged)
+                    self.catalog.get_table(identifier)
+                self.assertEqual(rows, json.loads(self._run_table_command_success(*read_args)))
 
     def test_cli_table_read_explain_snapshot_branch_and_selectors(self):
         from pypaimon.schema.schema_change import SchemaChange

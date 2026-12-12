@@ -575,6 +575,9 @@ def _check_reset_table_option(options: dict, key: str):
     if key in CoreOptions.IMMUTABLE_OPTIONS:
         raise NotImplementedError(f"Change '{key}' is not supported yet.")
 
+    if key in _PARTITION_LAYOUT_KEYS:
+        raise NotImplementedError(f"Change '{key}' is not supported yet.")
+
     if key == "bucket":
         raise NotImplementedError(f"Cannot reset {key}.")
 
