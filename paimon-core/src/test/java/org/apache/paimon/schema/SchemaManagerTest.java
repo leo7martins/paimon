@@ -1932,9 +1932,10 @@ public class SchemaManagerTest {
         releasePublication.countDown();
         writerThread.join(TimeUnit.SECONDS.toMillis(30));
         alterThread.join(TimeUnit.SECONDS.toMillis(30));
-        assertThat(alterFailure.get()).isNull();
-        assertThat(pausingCatalog.getTable(identifier).options())
-                .containsEntry("partition.default-name", "EMPTY");
+        assertThat(alterFailure.get()).isInstanceOf(UnsupportedOperationException.class);
+        FileStoreTable published = (FileStoreTable) pausingCatalog.getTable(identifier);
+        assertThat(published.options()).doesNotContainEntry("partition.default-name", "EMPTY");
+        assertThat(readRows(published, false)).containsExactly("+I 1 null");
         java.nio.file.Path tableDir = pausingFileIO.toFile(tablePath).toPath();
         try (java.util.stream.Stream<java.nio.file.Path> paths = Files.walk(tableDir)) {
             List<String> relative =

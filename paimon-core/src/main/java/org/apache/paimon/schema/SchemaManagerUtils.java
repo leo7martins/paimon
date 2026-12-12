@@ -1242,6 +1242,11 @@ final class SchemaManagerUtils {
 
     static void checkAlterTableOption(
             Map<String, String> options, String key, @Nullable String oldValue, String newValue) {
+        if (isPartitionLayoutKey(key)) {
+            throw new UnsupportedOperationException(
+                    String.format("Change '%s' is not supported yet.", key));
+        }
+
         if (CoreOptions.IMMUTABLE_OPTIONS.contains(key)) {
             throw new UnsupportedOperationException(
                     String.format("Change '%s' is not supported yet.", key));
@@ -1352,12 +1357,12 @@ final class SchemaManagerUtils {
     }
 
     static void checkResetTableOption(Map<String, String> options, String key) {
-        if (CoreOptions.IMMUTABLE_OPTIONS.contains(key)) {
+        if (isPartitionLayoutKey(key)) {
             throw new UnsupportedOperationException(
                     String.format("Change '%s' is not supported yet.", key));
         }
 
-        if (isPartitionLayoutKey(key)) {
+        if (CoreOptions.IMMUTABLE_OPTIONS.contains(key)) {
             throw new UnsupportedOperationException(
                     String.format("Change '%s' is not supported yet.", key));
         }

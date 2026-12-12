@@ -529,6 +529,9 @@ def _check_alter_table_option(options: dict, key: str, old_value: Optional[str],
     # Booleans are read from the raw values, the way PyPaimon reads them.
     raw_old, raw_new = old_value, new_value
     old_value, new_value = _option_text(old_value), _option_text(new_value)
+    if key in _PARTITION_LAYOUT_KEYS:
+        raise NotImplementedError(f"Change '{key}' is not supported yet.")
+
     if key in CoreOptions.IMMUTABLE_OPTIONS:
         raise NotImplementedError(f"Change '{key}' is not supported yet.")
 
@@ -572,10 +575,10 @@ def _check_alter_table_option(options: dict, key: str, old_value: Optional[str],
 
 
 def _check_reset_table_option(options: dict, key: str):
-    if key in CoreOptions.IMMUTABLE_OPTIONS:
+    if key in _PARTITION_LAYOUT_KEYS:
         raise NotImplementedError(f"Change '{key}' is not supported yet.")
 
-    if key in _PARTITION_LAYOUT_KEYS:
+    if key in CoreOptions.IMMUTABLE_OPTIONS:
         raise NotImplementedError(f"Change '{key}' is not supported yet.")
 
     if key == "bucket":

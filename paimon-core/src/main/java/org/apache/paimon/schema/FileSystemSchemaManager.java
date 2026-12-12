@@ -52,7 +52,6 @@ import java.util.Arrays;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
-import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -349,16 +348,24 @@ public class FileSystemSchemaManager implements SchemaManager {
         SnapshotManager snapshotManager =
                 new SnapshotManager(fileIO, tableRoot, branch, null, null);
         TagManager tagManager = new TagManager(fileIO, tableRoot, branch);
-        LinkedHashSet<Long> snapshotIds = new LinkedHashSet<>();
+        Map<Long, Snapshot> snapshots = new LinkedHashMap<>();
         try {
-            snapshotManager.snapshotIdStream().forEach(snapshotIds::add);
+            snapshotManager
+                    .snapshotIdStream()
+                    .forEach(
+                            id -> {
+                                Snapshot snapshot = snapshotManager.snapshot(id);
+                                if (snapshot != null) {
+                                    snapshots.put(id, snapshot);
+                                }
+                            });
         } catch (IOException e) {
             throw new UncheckedIOException(e);
         }
         for (Snapshot tagged : tagManager.taggedSnapshots()) {
-            snapshotIds.add(tagged.id());
+            snapshots.putIfAbsent(tagged.id(), tagged);
         }
-        if (snapshotIds.isEmpty()) {
+        if (snapshots.isEmpty()) {
             return false;
         }
         Options scanOptions = new Options();
@@ -375,8 +382,7 @@ public class FileSystemSchemaManager implements SchemaManager {
         ManifestFile manifestFile = table.store().manifestFileFactory().create();
         Map<Long, TableSchema> schemas = new HashMap<>();
         boolean sawFile = false;
-        for (long snapshotId : snapshotIds) {
-            Snapshot snapshot = snapshotManager.snapshot(snapshotId);
+        for (Snapshot snapshot : snapshots.values()) {
             List<ManifestFileMeta> manifestFileMetas = manifestList.readDataManifests(snapshot);
             Map<FileEntry.Identifier, ManifestEntry> liveFiles = new LinkedHashMap<>();
             FileEntry.mergeEntries(manifestFile, manifestFileMetas, liveFiles, null);
