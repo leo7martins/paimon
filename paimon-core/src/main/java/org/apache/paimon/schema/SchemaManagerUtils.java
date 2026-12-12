@@ -53,6 +53,7 @@ import org.apache.paimon.utils.FileStorePathFactory;
 import org.apache.paimon.utils.LazyField;
 import org.apache.paimon.utils.Preconditions;
 import org.apache.paimon.utils.StringUtils;
+import org.apache.paimon.utils.TablePublicationLock;
 
 import org.apache.paimon.shade.guava30.com.google.common.collect.FluentIterable;
 import org.apache.paimon.shade.guava30.com.google.common.collect.ImmutableList;
@@ -1050,6 +1051,61 @@ final class SchemaManagerUtils {
                 || CoreOptions.PARTITION_GENERATE_LEGACY_NAME.key().equals(key);
     }
 
+    static void guardPartitionLayoutWithoutCrossProcessLock(
+            FileIO fileIO,
+            Path tableRoot,
+            String branch,
+            Map<String, String> oldOptions,
+            List<SchemaChange> changes,
+            LazyField<Boolean> hasSnapshots) {
+        if (!partitionLayoutWouldChange(oldOptions, changes)) {
+            return;
+        }
+        if (TablePublicationLock.crossProcessPublicationLockAvailable(fileIO, tableRoot)) {
+            return;
+        }
+        if (hasSnapshots.get()) {
+            return;
+        }
+        throw new UnsupportedOperationException(
+                "Cannot change partition layout options on a table without a published "
+                        + "snapshot when the table FileIO does not support a cross-process "
+                        + "publication lock (for example oss://, s3://, or hdfs://). Publish "
+                        + "data first, or use a catalog that provides distributed locking.");
+    }
+
+    private static boolean partitionLayoutWouldChange(
+            Map<String, String> oldOptions, List<SchemaChange> changes) {
+        for (SchemaChange change : changes) {
+            if (change instanceof SetOption) {
+                SetOption setOption = (SetOption) change;
+                if (!isPartitionLayoutKey(setOption.key())) {
+                    continue;
+                }
+                String oldValue = oldOptions.get(setOption.key());
+                if (Objects.equals(oldValue, setOption.value())
+                        || sameEffectivePartitionOption(
+                                setOption.key(), oldValue, setOption.value())) {
+                    continue;
+                }
+                return true;
+            }
+            if (change instanceof RemoveOption) {
+                RemoveOption removeOption = (RemoveOption) change;
+                if (!isPartitionLayoutKey(removeOption.key())
+                        || !oldOptions.containsKey(removeOption.key())) {
+                    continue;
+                }
+                String oldValue = oldOptions.get(removeOption.key());
+                if (sameEffectivePartitionOption(removeOption.key(), oldValue, null)) {
+                    continue;
+                }
+                return true;
+            }
+        }
+        return false;
+    }
+
     /**
      * True when every live data file already uses {@code proposedOptions}. A caller that cannot see
      * files passes null, and the change stays rejected.
@@ -1186,6 +1242,11 @@ final class SchemaManagerUtils {
 
     static void checkAlterTableOption(
             Map<String, String> options, String key, @Nullable String oldValue, String newValue) {
+        if (isPartitionLayoutKey(key)) {
+            throw new UnsupportedOperationException(
+                    String.format("Change '%s' is not supported yet.", key));
+        }
+
         if (CoreOptions.IMMUTABLE_OPTIONS.contains(key)) {
             throw new UnsupportedOperationException(
                     String.format("Change '%s' is not supported yet.", key));
@@ -1296,6 +1357,11 @@ final class SchemaManagerUtils {
     }
 
     static void checkResetTableOption(Map<String, String> options, String key) {
+        if (isPartitionLayoutKey(key)) {
+            throw new UnsupportedOperationException(
+                    String.format("Change '%s' is not supported yet.", key));
+        }
+
         if (CoreOptions.IMMUTABLE_OPTIONS.contains(key)) {
             throw new UnsupportedOperationException(
                     String.format("Change '%s' is not supported yet.", key));

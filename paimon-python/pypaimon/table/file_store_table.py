@@ -531,12 +531,13 @@ class FileStoreTable(Table):
         if CoreOptions.BUCKET.key() in options and int(options.get(CoreOptions.BUCKET.key())) != self.options.bucket():
             raise ValueError("Cannot change bucket number")
         from pypaimon.schema.schema_manager import (
+            _PARTITION_LAYOUT_KEYS,
             _check_alter_table_option,
             _is_unchanged_normalized_key,
         )
         persisted_options = self.table_schema.options
         for key, new_value in options.items():
-            if new_value is None:
+            if new_value is None or key not in _PARTITION_LAYOUT_KEYS:
                 continue
             old_value = persisted_options.get(key)
             if old_value == new_value or _is_unchanged_normalized_key(
