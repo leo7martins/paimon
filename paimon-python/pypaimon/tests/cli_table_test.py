@@ -1306,6 +1306,30 @@ class CliTableTest(unittest.TestCase):
                 self.assertEqual(('', 1), (out, code))
                 self.assertIn(message, err)
 
+    def test_cli_table_list_file_key_ranges_snapshot_partition_path(self):
+        identifier = 'test_db.file_key_ranges_snapshot_partition'
+        schema = pa.schema([('id', pa.int64()), ('pt', pa.string())])
+        self.catalog.create_table(
+            identifier,
+            Schema.from_pyarrow_schema(
+                schema, partition_keys=['pt'], options={'partition.default-name': 'EMPTY'}),
+            False)
+        self._append_table_row(identifier, id=1, pt=pa.scalar(None, pa.string()))
+        table_path = Path(self.catalog.get_table(identifier).table_path)
+        data_file, = (table_path / 'pt=EMPTY').rglob('*.parquet')
+
+        diverged = dict(self.catalog.get_table(identifier).table_schema.options)
+        diverged['partition.default-name'] = '__DEFAULT_PARTITION__'
+        self._diverge_partition_layout_schema(identifier, diverged)
+
+        for selector in (('--snapshot-id', '1'), ()):
+            with self.subTest(selector=selector):
+                result = json.loads(self._run_table_command_success('list-file-key-ranges', identifier, *selector,
+                                                                    '-f', 'json'))
+                self.assertEqual(1, result['snapshot_id'])
+                row, = result['file_key_ranges']
+                self.assertEqual(data_file, Path(row['file_path']))
+
     def test_cli_table_file_rejects_query_auth(self):
         identifier, _ = self._create_snapshot_table(snapshots=[], options={'query-auth.enabled': 'true'})
         with patch('pypaimon.cli.cli_table._table_file_paths',
