@@ -235,30 +235,6 @@ class PartitionPathUtilsTest {
     }
 
     @Test
-    void testValueOnlyLayoutSkipsPaimonBranchMetadataDirectories(
-            @TempDir java.nio.file.Path tempDir) throws Exception {
-        LocalFileIO fileIO = LocalFileIO.create();
-        Path root = new Path(tempDir.toUri());
-        for (String dir : new String[] {"schema", "20250920", "snapshot"}) {
-            fileIO.mkdirs(new Path(root, dir));
-        }
-
-        List<Pair<LinkedHashMap<String, String>, Path>> parts =
-                PartitionPathUtils.searchPartSpecAndPaths(
-                        fileIO,
-                        root,
-                        1,
-                        Collections.singletonList("ds"),
-                        true,
-                        (Predicate) null,
-                        (RowType) null,
-                        null);
-
-        assertThat(parts).hasSize(1);
-        assertThat(parts.get(0).getLeft()).containsEntry("ds", "20250920");
-    }
-
-    @Test
     void testValueOnlyEmptyDefaultPartitionNameNamesNoDirectory(@TempDir java.nio.file.Path tempDir)
             throws Exception {
         // An empty default name names no directory, so no hidden directory is exempted and the

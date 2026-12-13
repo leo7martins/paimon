@@ -25,6 +25,7 @@ import org.apache.paimon.operation.Lock;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
+import java.io.File;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -58,5 +59,22 @@ class TablePublicationLockTest {
                                                 })))
                 .isEqualTo("ok");
         assertThat(depth.get()).isEqualTo(1);
+    }
+
+    @Test
+    void publicationLockStaysAtBranchRootWithoutSchemaDirectory() throws Exception {
+        Path tablePath = new Path(tempDir.toUri().toString(), "format-like");
+        LocalFileIO fileIO = LocalFileIO.create();
+
+        TablePublicationLock.runWithPublicationLock(
+                fileIO,
+                tablePath,
+                "main",
+                () -> {
+                    File tableRoot = fileIO.toFile(tablePath).getAbsoluteFile();
+                    assertThat(new File(tableRoot, "schema").exists()).isFalse();
+                    assertThat(new File(tableRoot, ".publication.lock").isFile()).isTrue();
+                    return null;
+                });
     }
 }

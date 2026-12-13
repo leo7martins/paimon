@@ -38,10 +38,8 @@ import javax.annotation.Nullable;
 import java.io.FileNotFoundException;
 import java.io.IOException;
 import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.BitSet;
 import java.util.Collections;
-import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -57,21 +55,6 @@ import static org.apache.paimon.utils.TypeUtils.castFromString;
 public class PartitionPathUtils {
 
     private static final Pattern PARTITION_NAME_PATTERN = Pattern.compile("([^/]+)=([^/]+)");
-
-    /** Branch-level metadata directories that may sit beside value-only partition folders. */
-    private static final Set<String> PAIMON_BRANCH_METADATA_DIRECTORIES =
-            Collections.unmodifiableSet(
-                    new HashSet<>(
-                            Arrays.asList(
-                                    "schema",
-                                    "snapshot",
-                                    "manifest",
-                                    "tag",
-                                    "consumer",
-                                    "changelog",
-                                    "branch",
-                                    "index",
-                                    "statistics")));
 
     private static final BitSet CHAR_TO_ESCAPE = new BitSet(128);
 
@@ -623,11 +606,6 @@ public class PartitionPathUtils {
                 return;
             }
             for (FileStatus stat : children) {
-                if (onlyValueInPath
-                        && level == 0
-                        && isPaimonBranchMetadataDirectory(stat.getPath().getName())) {
-                    continue;
-                }
                 int partitionKeyIndex = levelOffset + level;
                 String partitionKey = partitionKeys.get(partitionKeyIndex);
 
@@ -768,11 +746,6 @@ public class PartitionPathUtils {
     /** Whether a single path component is hidden by the {@code '_'} / {@code '.'} convention. */
     public static boolean isHiddenName(String name) {
         return name != null && !name.isEmpty() && isHiddenFirstChar(name.charAt(0));
-    }
-
-    /** True when {@code name} is a reserved Paimon branch metadata directory. */
-    public static boolean isPaimonBranchMetadataDirectory(String name) {
-        return name != null && PAIMON_BRANCH_METADATA_DIRECTORIES.contains(name);
     }
 
     private static boolean isHiddenFirstChar(char c) {
