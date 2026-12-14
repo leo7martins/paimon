@@ -455,6 +455,11 @@ public class OrcFormatReadWriteTest extends FormatReadWriteTest {
             Path path = new Path(parent, UUID.randomUUID() + ".orc");
             writeStockEncodedTimestamps(path, Collections.singletonList(minusOne));
             assertTimestamps(path, Collections.singletonList(minusOne));
+
+            Timestamp plus999 = Timestamp.fromEpochMillis(999L, 0);
+            Path plusPath = new Path(parent, UUID.randomUUID() + ".orc");
+            writeStockEncodedTimestamps(plusPath, Collections.singletonList(plus999));
+            assertTimestamps(plusPath, Collections.singletonList(plus999));
         } finally {
             TimeZone.setDefault(original);
         }
@@ -511,6 +516,41 @@ public class OrcFormatReadWriteTest extends FormatReadWriteTest {
                                     Timestamp.fromLocalDateTime(
                                             LocalDateTime.of(
                                                     1969, 12, 31, 23, 59, 57, 999_000_000))));
+        } finally {
+            TimeZone.setDefault(original);
+        }
+    }
+
+    @Test
+    public void testIntegralSecondBoundaryTimestampGreaterThanPushdown() throws Exception {
+        TimeZone original = TimeZone.getDefault();
+        try {
+            TimeZone.setDefault(TimeZone.getTimeZone("UTC"));
+            Timestamp value = Timestamp.fromEpochMillis(-1500L, 0);
+            Path path = new Path(parent, UUID.randomUUID() + ".orc");
+            writeTimestamps(path, Collections.singletonList(value));
+            assertPredicateKeepsRow(
+                    path,
+                    new PredicateBuilder(timestampRowType())
+                            .greaterThan(0, Timestamp.fromEpochMillis(-2000L)));
+        } finally {
+            TimeZone.setDefault(original);
+        }
+    }
+
+    @Test
+    public void testNegativeEpochMixedFractionalTimestampStats() throws Exception {
+        TimeZone original = TimeZone.getDefault();
+        try {
+            TimeZone.setDefault(TimeZone.getTimeZone("UTC"));
+            List<Timestamp> values =
+                    Arrays.asList(
+                            Timestamp.fromEpochMillis(-2000L),
+                            Timestamp.fromEpochMillis(-1999L),
+                            Timestamp.fromEpochMillis(-1500L));
+            Path path = new Path(parent, UUID.randomUUID() + ".orc");
+            writeTimestamps(path, values);
+            assertTimestampStats(path, values);
         } finally {
             TimeZone.setDefault(original);
         }
