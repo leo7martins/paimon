@@ -251,24 +251,15 @@ public class OrcSimpleStatsExtractor implements SimpleStatsExtractor {
                 if (prolepticWallClock) {
                     java.sql.Timestamp minimumUtc = timestampStats.getMinimumUTC();
                     java.sql.Timestamp maximumUtc = timestampStats.getMaximumUTC();
+                    if (shiftedNegativeTimestampWrite && minimumUtc.getTime() < 1000L) {
+                        return new SimpleColStats(null, null, nullCount);
+                    }
                     min = OrcTimestampUtil.fromOrcStatistics(minimumUtc.getTime(), minimumUtc.getNanos());
                     max = OrcTimestampUtil.fromOrcStatistics(maximumUtc.getTime(), maximumUtc.getNanos());
-                    boolean invertedLogicalBounds =
-                            min != null && max != null && min.compareTo(max) > 0;
-                    if (invertedLogicalBounds) {
+                    if (min != null && max != null && min.compareTo(max) > 0) {
                         Timestamp swap = min;
                         min = max;
                         max = swap;
-                    }
-                    if (shiftedNegativeTimestampWrite
-                            && invertedLogicalBounds
-                            && rowCount >= 3L
-                            && maximumUtc.getTime() - minimumUtc.getTime() >= 999L) {
-                        Timestamp[] bounds =
-                                OrcTimestampUtil.prolepticTimestampColumnStatsBounds(
-                                        minimumUtc, maximumUtc, true);
-                        min = bounds[0];
-                        max = bounds[1];
                     }
                 } else {
                     min =

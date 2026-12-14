@@ -27,6 +27,9 @@ import org.apache.hadoop.hive.ql.exec.vector.MapColumnVector;
 import org.apache.hadoop.hive.ql.exec.vector.StructColumnVector;
 import org.apache.hadoop.hive.ql.exec.vector.TimestampColumnVector;
 import org.apache.hadoop.hive.ql.exec.vector.VectorizedRowBatch;
+import org.apache.orc.ColumnStatistics;
+import org.apache.orc.TimestampColumnStatistics;
+import org.apache.orc.TypeDescription;
 
 import java.nio.charset.StandardCharsets;
 
@@ -62,6 +65,33 @@ public final class OrcTimestampUtil {
     private static final int NANOS_PER_SECOND = 1_000_000_000;
 
     private OrcTimestampUtil() {}
+
+    /**
+     * Shifted-negative files that touch the epoch second can store values in mixed statistics and
+     * wall-clock space, so ORC SearchArgument comparisons are not trustworthy.
+     */
+    public static boolean orcSearchArgumentUnsafeForShiftedNegativeEpoch(
+            org.apache.orc.Reader reader) {
+        if (!isShiftedNegativeTimestampWrite(reader)) {
+            return false;
+        }
+        ColumnStatistics[] columnStatistics = reader.getStatistics();
+        for (TypeDescription child : reader.getSchema().getChildren()) {
+            if (child.getCategory() != TypeDescription.Category.TIMESTAMP) {
+                continue;
+            }
+            ColumnStatistics stats = columnStatistics[child.getId()];
+            if (!(stats instanceof TimestampColumnStatistics)) {
+                continue;
+            }
+            TimestampColumnStatistics timestampStats = (TimestampColumnStatistics) stats;
+            if (timestampStats.getNumberOfValues() > 0
+                    && timestampStats.getMinimumUTC().getTime() < 1000L) {
+                return true;
+            }
+        }
+        return false;
+    }
 
     public static boolean isShiftedNegativeTimestampWrite(org.apache.orc.Reader reader) {
         if (!reader.getMetadataKeys().contains(SHIFTED_NEGATIVE_TIMESTAMP_WRITE_KEY)) {
@@ -230,127 +260,11 @@ public final class OrcTimestampUtil {
         return Timestamp.fromEpochMillis(time, nanoOfMillisecond(time, orcNanos));
     }
 
-    /**
-     * Conservative wall-clock bounds from ORC timestamp column statistics. Footer min/max are
-     * chosen in statistics space; with shifted-negative encoding a logical maximum can be absent
-     * from both endpoints while still lying between them in wall-clock order.
-     */
-    public static Timestamp[] prolepticTimestampColumnStatsBounds(
-            java.sql.Timestamp minimumUtc,
-            java.sql.Timestamp maximumUtc,
-            boolean shiftedNegativeTimestampWrite) {
-        if (minimumUtc == null || maximumUtc == null) {
-            return new Timestamp[] {null, null};
-        }
-        Timestamp min = fromOrcStatistics(minimumUtc.getTime(), minimumUtc.getNanos());
-        Timestamp max = fromOrcStatistics(maximumUtc.getTime(), maximumUtc.getNanos());
-        if (min.compareTo(max) > 0) {
-            Timestamp swap = min;
-            min = max;
-            max = swap;
-        }
-        if (shiftedNegativeTimestampWrite && min.getMillisecond() < 0) {
-            Timestamp[] tightened =
-                    tightenShiftedNegativeStatsBounds(min, max, minimumUtc, maximumUtc);
-            min = tightened[0];
-            max = tightened[1];
-        }
-        if (min.compareTo(max) > 0) {
-            return new Timestamp[] {null, null};
-        }
-        return new Timestamp[] {min, max};
-    }
-
-    /**
-     * ORC footer min/max are chosen in statistics space. Shifted negative fractional values can
-     * sort before neighbors while remaining logically between them, so decode endpoints and scan
-     * millisecond candidates that fit between the stored bounds.
-     */
-    private static Timestamp[] tightenShiftedNegativeStatsBounds(
-            Timestamp decodedMin,
-            Timestamp decodedMax,
-            java.sql.Timestamp minimumUtc,
-            java.sql.Timestamp maximumUtc) {
-        Timestamp min = decodedMin;
-        Timestamp max = decodedMax;
-        Timestamp shiftedLogicalMax = null;
-        long scanStart =
-                Math.min(
-                        decodedMin.getMillisecond(),
-                        Math.floorDiv(decodedMin.getMillisecond(), 1000L) * 1000L);
-        long scanEnd =
-                Math.max(
-                        decodedMax.getMillisecond(),
-                        Math.floorDiv(decodedMax.getMillisecond(), 1000L) * 1000L + 999L);
-        for (long millis = scanStart; millis <= scanEnd; millis++) {
-            Timestamp candidate = Timestamp.fromEpochMillis(millis);
-            java.sql.Timestamp writeForm = toWriteSqlTimestamp(candidate);
-            if (candidate.compareTo(decodedMax) <= 0) {
-                if (!matchesDecodedEndpoint(candidate, writeForm, minimumUtc, maximumUtc)) {
-                    continue;
-                }
-                if (candidate.compareTo(min) < 0) {
-                    min = candidate;
-                }
-                if (candidate.compareTo(max) > 0) {
-                    max = candidate;
-                }
-                continue;
-            }
-            if (!matchesShiftedLogicalExtension(
-                    candidate, min, decodedMax, writeForm, minimumUtc, maximumUtc)) {
-                continue;
-            }
-            if (shiftedLogicalMax == null || candidate.compareTo(shiftedLogicalMax) > 0) {
-                shiftedLogicalMax = candidate;
-            }
-        }
-        if (shiftedLogicalMax != null && shiftedLogicalMax.compareTo(max) > 0) {
-            max = shiftedLogicalMax;
-        }
-        return new Timestamp[] {min, max};
-    }
-
-    private static boolean matchesDecodedEndpoint(
-            Timestamp candidate,
-            java.sql.Timestamp writeForm,
-            java.sql.Timestamp minimumUtc,
-            java.sql.Timestamp maximumUtc) {
-        return writeForm.compareTo(minimumUtc) >= 0 && writeForm.compareTo(maximumUtc) <= 0;
-    }
-
-    private static boolean matchesShiftedLogicalExtension(
-            Timestamp candidate,
-            Timestamp decodedMin,
-            Timestamp decodedMax,
-            java.sql.Timestamp writeForm,
-            java.sql.Timestamp minimumUtc,
-            java.sql.Timestamp maximumUtc) {
-        if (!hasStatisticsRepresentationShift(candidate)) {
-            return false;
-        }
-        if (writeForm.compareTo(minimumUtc) < 0 || writeForm.compareTo(maximumUtc) > 0) {
-            return false;
-        }
-        if (toSqlTimestamp(candidate).compareTo(maximumUtc) <= 0) {
-            return false;
-        }
-        if (candidate.getMillisecond() > decodedMin.getMillisecond() + 500L) {
-            return false;
-        }
-        return Math.floorDiv(candidate.getMillisecond(), 1000L)
-                == Math.floorDiv(decodedMax.getMillisecond(), 1000L);
-    }
-
     public static Timestamp fromOrcVector(
             long orcMillis, int orcNanos, boolean shiftedNegativeTimestampWrite) {
         long time = orcMillis;
         if (shiftedNegativeTimestampWrite) {
             time = undoWriteShiftAndRestore(orcMillis, orcNanos);
-        } else {
-            time = restoreWallClockMillis(orcMillis, orcNanos);
-        }
-        if (!shiftedNegativeTimestampWrite) {
             if (time == -1 && orcNanos >= 999_999_000) {
                 return Timestamp.fromEpochMillis(-1, 999_999);
             }
@@ -363,6 +277,8 @@ public final class OrcTimestampUtil {
             if (time == 0 && orcNanos == 999_999_000) {
                 return Timestamp.fromEpochMillis(-1, 999_999);
             }
+        } else {
+            time = restoreWallClockMillis(orcMillis, orcNanos);
         }
         return Timestamp.fromEpochMillis(time, nanoOfMillisecond(time, orcNanos));
     }

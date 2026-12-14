@@ -36,24 +36,21 @@ public class OrcTimestampUtilTest {
     }
 
     @Test
-    public void testFromOrcVectorLegacyMinusOneMillisecond() {
-        Timestamp expected = Timestamp.fromEpochMillis(-1, 999_999);
-        Timestamp from999 = OrcTimestampUtil.fromOrcVector(999, 999_000_000, false);
-        assertThat(from999).isEqualTo(Timestamp.fromEpochMillis(999, 0));
-        assertThat(OrcTimestampUtil.fromOrcVector(-1, 999_999_000, false)).isEqualTo(expected);
-        assertThat(OrcTimestampUtil.fromOrcVector(-1, 999_999_999, false)).isEqualTo(expected);
-        assertThat(OrcTimestampUtil.fromOrcVector(-1000, 999_000_999, false)).isEqualTo(expected);
+    public void testFromOrcVectorStockEpochAmbiguityUsesStockInterpretation() {
+        assertThat(OrcTimestampUtil.fromOrcVector(999, 999_000_000, false))
+                .isEqualTo(Timestamp.fromEpochMillis(999, 0));
+        assertThat(OrcTimestampUtil.fromOrcVector(999, 999_999_000, false))
+                .isEqualTo(Timestamp.fromEpochMillis(999, 999_000));
+        assertThat(OrcTimestampUtil.fromOrcVector(999, 999_999_999, false))
+                .isEqualTo(Timestamp.fromEpochMillis(999, 999_999));
     }
 
     @Test
-    public void testProlepticColumnStatsBoundsForMixedNegativeEpochFileFooter() {
-        java.sql.Timestamp minimumUtc = new java.sql.Timestamp(-2999L);
-        java.sql.Timestamp maximumUtc = new java.sql.Timestamp(-2000L);
-        Timestamp[] bounds =
-                OrcTimestampUtil.prolepticTimestampColumnStatsBounds(
-                        minimumUtc, maximumUtc, true);
-        assertThat(bounds[0]).isEqualTo(Timestamp.fromEpochMillis(-2000L));
-        assertThat(bounds[1]).isEqualTo(Timestamp.fromEpochMillis(-1500L));
+    public void testFromOrcVectorMarkedWriterLegacyMinusOneMillisecond() {
+        Timestamp expected = Timestamp.fromEpochMillis(-1, 999_999);
+        assertThat(OrcTimestampUtil.fromOrcVector(-1, 999_999_000, true)).isEqualTo(expected);
+        assertThat(OrcTimestampUtil.fromOrcVector(-1, 999_999_999, true)).isEqualTo(expected);
+        assertThat(OrcTimestampUtil.fromOrcVector(-1000, 999_000_999, true)).isEqualTo(expected);
     }
 
     @Test
